@@ -1,0 +1,8 @@
+board: boards/qrb2210-unoq.yaml
+
+contents:
+  product-name: QRB2210.LE.0.0
+
+flavors:
+  - flavor: unoq-storage.yaml
+    name: unoq-alarm

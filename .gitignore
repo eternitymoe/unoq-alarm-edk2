@@ -1,0 +1,6 @@
+/local-packages/
+/unoq-alarm-work/
+
+.DS_Store
+._*
+__MACOSX

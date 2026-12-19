@@ -1,0 +1,7 @@
+extends: qrb2210-emmc.yaml
+
+storage:
+  - type: emmc
+    partitions:
+      - {name: efi, readonly: false, filename: "../efi.img"}
+      - {name: rootfs, readonly: false, filename: "../rootfs.img"}
