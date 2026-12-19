@@ -265,7 +265,46 @@ systemctl enable systemd-resolved.service systemd-timesyncd.service
 #systemctl enable bluetooth.service
 systemctl enable sshd.service
 
-# board-specific configurations
+# fixup for missing Wi-Fi MAC address
+# 2026-12: Qualcomm EDK II firmware not injecting factory Wi-Fi MAC address to dtb
+install -d /etc/NetworkManager/conf.d
+
+cat > /usr/local/bin/unoq-wifi-mac-fixup <<"SCRIPT_EOF"
+#!/bin/bash
+set -e
+
+read -ra mac_addr_bytes < <(od -An -tx1 -j 0x4400 -N6 /dev/mmcblk0boot0)
+IFS=:
+mac_addr="${mac_addr_bytes[*]}"
+
+[[ $mac_addr =~ ^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$ && $mac_addr != 00:00:00:00:00:00 ]]
+
+cat > /etc/NetworkManager/conf.d/90-unoq-wifi.conf <<EOF
+[connection-unoq-wifi]
+match-device=driver:ath10k_snoc
+wifi.cloned-mac-address=$mac_addr
+EOF
+SCRIPT_EOF
+
+chmod 755 /usr/local/bin/unoq-wifi-mac-fixup
+
+cat > /etc/systemd/system/unoq-wifi-mac-fixup.service <<"EOF"
+[Unit]
+Description=Arduino UNO Q Wi-Fi MAC address fixup
+ConditionFileNotEmpty=!/etc/NetworkManager/conf.d/90-unoq-wifi.conf
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/unoq-wifi-mac-fixup
+
+[Install]
+WantedBy=NetworkManager.service
+EOF
+
+systemctl enable unoq-wifi-mac-fixup.service
+
+# board-specific boot configurations
 install -d /etc/mkinitcpio.conf.d /etc/systemd/system.conf.d
 
 # add GPU firmwares to initramfs
