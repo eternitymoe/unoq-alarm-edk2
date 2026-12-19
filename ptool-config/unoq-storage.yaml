@@ -3,5 +3,9 @@ extends: qrb2210-emmc.yaml
 storage:
   - type: emmc
     partitions:
+      - {name: hyp_b, type-guid: "3D3E3AD2-8FF3-4975-A7E7-0E8A10B69F0D"}
+      - {name: devcfg_b, type-guid: "4E820A31-17E3-447D-B32D-FB339F7EA1A2"}
+      - {name: xbl_config_a, filename: xbl_feature_config.elf}
+      - {name: xbl_config_b, filename: xbl_feature_config.elf}
       - {name: efi, readonly: false, filename: "../efi.img"}
       - {name: rootfs, readonly: false, filename: "../rootfs.img"}

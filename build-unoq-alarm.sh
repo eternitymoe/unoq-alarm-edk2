@@ -11,21 +11,29 @@ export PATH="$PATH:/usr/sbin:/sbin"
 CURRENT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 WORK_DIR="$CURRENT_DIR/unoq-alarm-work"
 
-PTOOL_CONFIG="$CURRENT_DIR/ptool-config/unoq-board.yaml"
-LOCAL_PACKAGES="$CURRENT_DIR/local-packages"
-
 BOOTFS_SIZE_MIB=512
 ROOTFS_SIZE_MIB=4096
 ZSTD_LEVEL=19
 
+# Qualcomm EDK II / UEFI boot firmware for QRB2210/Agatti platform
 BOOT_FIRMWARE_URL=https://softwarecenter.qualcomm.com/nexus/generic/product/chip/tech-package/QRB2210_bootbinaries.1.0/qrb2210_bootbinaries.1.0-test-device-public/00021/Agatti_bootbinaries_00021.zip
 BOOT_FIRMWARE_SHA256=26a8681834363cb8bc9e8149db27388406daf22af15d3b43c9649e180afb47f2
 
+# Arduino's firmware package, only xbl_feature_config.elf is used
+ARDUINO_FIRMWARE_URL=https://downloads.arduino.cc/debian-im/unoq-bootloader-emmc-linux-251020.zip
+ARDUINO_FIRMWARE_SHA256=c606e95d0107f8c58d0dd9494e00624d1db7c4361cca20513bc78ef02ca28dd1
+
+# ALARM Generic aarch64 package
 ALARM_IMAGE_URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
 ALARM_KEY=68B3537F39A313B3E574D06777193F152BDBE6A6
 
+# Additional locally-built packages to be installed
+# 2026-12: tqftpserv must be provided locally
+LOCAL_PACKAGES="$CURRENT_DIR/local-packages"
+
 # qualcomm-linux/qcom-ptool; 2026-12-16
 PTOOL_COMMIT=bad11bf2ffb357f356d39fedfb683b0e93e7c5a6
+PTOOL_CONFIG="$CURRENT_DIR/ptool-config/unoq-board.yaml"
 
 log() { printf "\n==> %s\n" "$*"; }
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
@@ -69,7 +77,7 @@ fi
 
 require_cmd wget sha256sum bsdtar tar zstd git python3 chroot mount umount mountpoint rsync truncate mkfs.ext4 mkfs.vfat mcopy fsck.ext4 fsck.vfat gpg gpgv gpgconf
 
-# 2026-12: tqftpserv needs to be provided locally
+# ensure tqftpserv is provided
 [[ -n "$(find "$LOCAL_PACKAGES" -maxdepth 1 -type f -name 'tqftpserv-*-aarch64.pkg.tar.xz' -print -quit)" ]] || die "missing required local package: tqftpserv"
 
 shopt -s nullglob
@@ -137,21 +145,24 @@ trap 'printf "ERROR at line %s (exit %s)\n" "$LINENO" "$?" >&2' ERR
 
 log "Downloading firmware & ALARM image"
 
-wget -P "$BUILD/downloads" "$BOOT_FIRMWARE_URL" "$ALARM_IMAGE_URL" "$ALARM_IMAGE_URL.sig"
+wget -P "$BUILD/downloads" "$BOOT_FIRMWARE_URL" "$ARDUINO_FIRMWARE_URL" "$ALARM_IMAGE_URL" "$ALARM_IMAGE_URL.sig"
 
-firmware="$BUILD/downloads/$(basename "$BOOT_FIRMWARE_URL")"
+boot_firmware="$BUILD/downloads/$(basename "$BOOT_FIRMWARE_URL")"
+arduino_firmware="$BUILD/downloads/$(basename "$ARDUINO_FIRMWARE_URL")"
 alarm_image="$BUILD/downloads/$(basename "$ALARM_IMAGE_URL")"
 
-printf "%s  %s\n" "$BOOT_FIRMWARE_SHA256" "$firmware" | sha256sum -c -
+printf "%s  %s\n" "$BOOT_FIRMWARE_SHA256" "$boot_firmware" | sha256sum -c -
+printf "%s  %s\n" "$ARDUINO_FIRMWARE_SHA256" "$arduino_firmware" | sha256sum -c -
 
 mkdir -m 700 "$GPG_HOME"
 gpg --homedir "$GPG_HOME" --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$ALARM_KEY"
 gpg --homedir "$GPG_HOME" --batch --export "$ALARM_KEY" > "$GPG_HOME/alarm-keyring.gpg"
 gpgv --keyring "$GPG_HOME/alarm-keyring.gpg" "$alarm_image.sig" "$alarm_image"
 
-sha256sum "$firmware" "$alarm_image" "${packages[@]}" > "$BUILD/build-info/sha256sums.txt"
+sha256sum "$boot_firmware" "$arduino_firmware" "$alarm_image" "${packages[@]}" > "$BUILD/build-info/sha256sums.txt"
 
-bsdtar --no-same-owner -xf "$firmware" -C "$BUILD/firmware"
+bsdtar --no-same-owner -xf "$boot_firmware" -C "$BUILD/firmware"
+bsdtar --no-same-owner -xf "$arduino_firmware" -C "$BUILD/firmware" unoq-bootloader-emmc-linux-251020/{xbl_feature_config.elf,LICENSE}
 
 log "Preparing Qualcomm partition tool"
 git clone https://github.com/qualcomm-linux/qcom-ptool.git "$BUILD/qcom-ptool"
@@ -289,7 +300,7 @@ rm -f /boot/loader/entries/*.conf
 
 cat > /boot/loader/loader.conf <<"EOF"
 default 01-unoq.conf
-timeout 5
+timeout menu-hidden
 console-mode keep
 auto-entries no
 auto-firmware no
@@ -348,7 +359,7 @@ unmount_root || die "Unmount failed"
 
 log "Creating filesystem images"
 rsync -rLt "$ROOT/boot/" "$BUILD/boot-stage/"
-rm -rf -- "$ROOT/boot"
+rm -rf -- "${ROOT:?}/boot"
 mkdir -m 0755 "$ROOT/boot"
 
 truncate -s "${ROOTFS_SIZE_MIB}M" "$BUILD/images/rootfs.img"
@@ -378,6 +389,8 @@ mv -T "$BUILD/generated/unoq-alarm/emmc" "$flash"
 rm -f -- "$flash"/rawprogram*_BLANK_GPT.xml "$flash"/rawprogram*_WIPE_PARTITIONS.xml "$flash"/wipe_rawprogram*.xml
 
 cp -a --update=none-fail "$BUILD/firmware/Agatti_bootbinaries/." "$flash/"
+cp --update=none-fail "$BUILD/firmware/unoq-bootloader-emmc-linux-251020/xbl_feature_config.elf" "$flash/"
+cp --update=none-fail "$BUILD/firmware/unoq-bootloader-emmc-linux-251020/LICENSE" "$flash/LICENSE.qcom.txt"
 
 # Qualcomm UEFI legacy DT selection image; unsure this ever works
 mkfs.vfat -v -F 32 -S 512 -C "$flash/dtb.bin" 65536
