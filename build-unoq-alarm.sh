@@ -265,44 +265,76 @@ systemctl enable systemd-resolved.service systemd-timesyncd.service
 #systemctl enable bluetooth.service
 systemctl enable sshd.service
 
-# fixup for missing Wi-Fi MAC address
-# 2026-12: Qualcomm EDK II firmware not injecting factory Wi-Fi MAC address to dtb
-install -d /etc/NetworkManager/conf.d
+# fixup for missing Wi-Fi & BT addresses
+# 2026-12: Qualcomm EDK II firmware not injecting factory MAC addresses to dtb
+install -d /usr/local/libexec /etc/pacman.d/hooks
 
-cat > /usr/local/bin/unoq-wifi-mac-fixup <<"SCRIPT_EOF"
+cat > /usr/local/libexec/unoq-dtb-fixup <<"EOF"
 #!/bin/bash
-set -e
+set -euo pipefail
 
-read -ra mac_addr_bytes < <(od -An -tx1 -j 0x4400 -N6 /dev/mmcblk0boot0)
-IFS=:
-mac_addr="${mac_addr_bytes[*]}"
+dtb=/boot/dtbs/qcom/qrb2210-arduino-imola.dtb
 
-[[ $mac_addr =~ ^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$ && $mac_addr != 00:00:00:00:00:00 ]]
+mountpoint -q /boot
 
-cat > /etc/NetworkManager/conf.d/90-unoq-wifi.conf <<EOF
-[connection-unoq-wifi]
-match-device=driver:ath10k_snoc
-wifi.cloned-mac-address=$mac_addr
+[[ -f $dtb.original ]] || cp "$dtb" "$dtb.original"
+
+read -ra mac_addr < <(od -An -tx1 -j 0x4400 -N6 /dev/mmcblk0boot0)
+read -ra bd_addr < <(od -An -tx1 -j 0x5400 -N6 /dev/mmcblk0boot0)
+
+[[ ${#mac_addr[@]} == 6 && ${mac_addr[*]} != '00 00 00 00 00 00' ]]
+(( (16#${mac_addr[0]} & 1) == 0 ))
+
+tmp=$(mktemp "$dtb.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+cp "$dtb" "$tmp"
+
+fdtput -t bx "$tmp" "/soc@0/wifi@c800000" local-mac-address "${mac_addr[@]}"
+
+if [[ ${#bd_addr[@]} == 6 && ${bd_addr[*]} != '00 00 00 00 00 00' && ${bd_addr[*]} != 'ff ff ff ff ff ff' ]]; then
+    fdtput -t bx "$tmp" "/soc@0/geniqup@4ac0000/serial@4a8c000/bluetooth" local-bd-address \
+        "${bd_addr[5]}" "${bd_addr[4]}" "${bd_addr[3]}" "${bd_addr[2]}" "${bd_addr[1]}" "${bd_addr[0]}"
+fi
+
+mv -f "$tmp" "$dtb"
 EOF
-SCRIPT_EOF
 
-chmod 755 /usr/local/bin/unoq-wifi-mac-fixup
+chmod 755 /usr/local/libexec/unoq-dtb-fixup
 
-cat > /etc/systemd/system/unoq-wifi-mac-fixup.service <<"EOF"
+# patch DTB after kernel upgrade
+cat > /etc/pacman.d/hooks/95-unoq-dtb-fixup.hook <<"EOF"
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = linux-aarch64
+
+[Action]
+Description = Patching DTB with factory Wi-Fi and BT addresses
+When = PostTransaction
+Exec = /usr/local/libexec/unoq-dtb-fixup
+EOF
+
+# patch DTB on first boot && reboot
+cat > /etc/systemd/system/unoq-alarm-first-boot.service <<"EOF"
 [Unit]
-Description=Arduino UNO Q Wi-Fi MAC address fixup
-ConditionFileNotEmpty=!/etc/NetworkManager/conf.d/90-unoq-wifi.conf
-Before=NetworkManager.service
+Description=unoq-alarm first boot service
+RequiresMountsFor=/boot
+ConditionPathExists=/boot/.firstboot
+Before=NetworkManager.service bluetooth.service
+SuccessAction=reboot
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/unoq-wifi-mac-fixup
+ExecStart=/usr/local/libexec/unoq-dtb-fixup
+ExecStartPost=/usr/bin/rm /boot/.firstboot
 
 [Install]
-WantedBy=NetworkManager.service
+WantedBy=multi-user.target
 EOF
 
-systemctl enable unoq-wifi-mac-fixup.service
+systemctl enable unoq-alarm-first-boot.service
+touch /boot/.firstboot
 
 # board-specific boot configurations
 install -d /etc/mkinitcpio.conf.d /etc/systemd/system.conf.d
