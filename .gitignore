@@ -2,4 +2,6 @@
 
 .DS_Store
 ._*
-__MACOSX
+__MACOSX/
+
+.vscode/
