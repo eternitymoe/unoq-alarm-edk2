@@ -431,9 +431,8 @@ cp -a --update=none-fail "$BUILD/firmware/Agatti_bootbinaries/." "$flash/"
 cp --update=none-fail "$BUILD/firmware/unoq-bootloader-emmc-linux-251020/xbl_feature_config.elf" "$flash/"
 cp --update=none-fail "$BUILD/firmware/unoq-bootloader-emmc-linux-251020/LICENSE" "$flash/LICENSE.qcom.txt"
 
-# Qualcomm UEFI legacy DT selection image; unsure this ever works
+# empty FAT32 image for dtb_a/b partitions
 mkfs.vfat -v -F 32 -S 512 -C "$flash/dtb.bin" 65536
-mcopy -i "$flash/dtb.bin" "$BUILD/boot-stage/dtbs/qcom/qrb2210-arduino-imola.dtb" ::/combined-dtb.dtb
 fsck.vfat -n "$flash/dtb.bin"
 
 mv "$BUILD/images/"{efi,rootfs}.img "$BUILD/release/"
